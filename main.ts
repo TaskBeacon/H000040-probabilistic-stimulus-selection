@@ -17,14 +17,9 @@ import {
   buildRoleAssignment,
   buildTransferBlockSchedule,
   coerceSubjectId,
-  DEFAULT_LEARNING_CRITERIA,
-  DEFAULT_LEARNING_PROBABILITIES,
   DEFAULT_SYMBOL_IDS,
-  formatPhaseLabel,
-  LEARNING_PAIR_ORDER,
   resolveBlockSeed,
   ScoreTracker,
-  TRANSFER_PAIR_ORDER,
   type LearningProgress,
   type RoleAssignment
 } from "./src/utils";
@@ -35,18 +30,6 @@ const TASK_DESCRIPTION =
   "Browser companion for the canonical T000040 probabilistic stimulus selection task.";
 
 type TaskSettingsView = TaskSettings & Record<string, unknown>;
-
-type ConditionGenerationConfig = {
-  learning_pair_order?: string[];
-  transfer_pair_order?: string[];
-  learning_trials_per_pair?: number;
-  transfer_trials_per_pair?: number;
-  learning_criteria?: Record<string, number>;
-  max_learning_blocks?: number;
-  left_right_balance_policy?: string;
-  symbol_role_shuffle_policy?: string;
-  no_response_policy?: string;
-};
 
 async function loadConfig() {
   const configUrl = new URL("./config/config.yaml", import.meta.url);
@@ -66,15 +49,9 @@ function getResponseKeyLabels(settings: TaskSettingsView): { left: string; right
   };
 }
 
-function setManySettings(target: TaskSettingsView, values: Record<string, unknown>): void {
-  for (const [key, value] of Object.entries(values)) {
-    target[key] = value;
-  }
-}
-
 function createInstructionTrial(stimBank: StimBank, settings: TaskSettingsView): CompiledTrial {
   const trial = new TrialBuilder({
-    trial_id: next_trial_id(),
+    trial_id: "instructions",
     block_id: "instructions",
     trial_index: -1,
     condition: "instructions"
@@ -107,6 +84,7 @@ function createInstructionTrial(stimBank: StimBank, settings: TaskSettingsView):
     stim_id: "instruction_text"
   });
   unit.waitAndContinue({ keys: ["space"] });
+  trial.excludeFromReduced();
   return trial.build();
 }
 
@@ -118,9 +96,11 @@ function createBlockReadyTrial(options: {
   blockNum: number;
   when: () => boolean;
   readyDuration: number;
+  onsetTrigger: number;
+  readyId: string;
 }): CompiledTrial {
   const trial = new TrialBuilder({
-    trial_id: next_trial_id(),
+    trial_id: options.readyId,
     block_id: options.blockId,
     trial_index: options.blockNum - 1,
     condition: `${options.phase}_ready`
@@ -147,7 +127,8 @@ function createBlockReadyTrial(options: {
     },
     stim_id: "block_ready"
   });
-  unit.show({ duration: options.readyDuration });
+  unit.show({ duration: options.readyDuration, onset_trigger: options.onsetTrigger });
+  trial.excludeFromReduced();
   return trial.build();
 }
 
@@ -157,7 +138,7 @@ function createGoodbyeTrial(
   scoreTracker: ScoreTracker
 ): CompiledTrial {
   const trial = new TrialBuilder({
-    trial_id: next_trial_id(),
+    trial_id: "good_bye",
     block_id: "good_bye",
     trial_index: progress.totalChoiceTrials,
     condition: "good_bye"
@@ -187,71 +168,40 @@ function createGoodbyeTrial(
     })
   });
   unit.waitAndContinue({ keys: ["space"] });
+  trial.excludeFromReduced();
   return trial.build();
 }
 
-function buildTrials(
+export function buildTrials(
   settings: TaskSettingsView,
-  stimBank: StimBank,
-  conditionGeneration: ConditionGenerationConfig,
-  scoreTracker: ScoreTracker,
-  progress: LearningProgress
+  stimBank: StimBank
 ): CompiledTrial[] {
   reset_trial_counter();
-
-  const subjectId = coerceSubjectId(settings.subject_id ?? 101);
+  const scoreTracker = new ScoreTracker(0);
+  const progress: LearningProgress = {
+    passed: false, completedBlocks: 0, totalChoiceTrials: 0, lastSummary: null
+  };
+  const subjectId = coerceSubjectId(settings.subject_id);
   const roleAssignment: RoleAssignment = buildRoleAssignment({
     subjectId,
-    seedBase: Number(settings.overall_seed ?? 40040),
+    seedBase: Number(settings.overall_seed),
     symbolIds: [...DEFAULT_SYMBOL_IDS],
-    policy: String(
-      conditionGeneration.symbol_role_shuffle_policy ??
-        settings.symbol_role_shuffle_policy ??
-        "random_per_subject"
-    )
+    policy: String(settings.symbol_role_shuffle_policy)
   });
-
   settings.role_assignment = roleAssignment;
-  settings.role_assignment_policy = String(
-    conditionGeneration.symbol_role_shuffle_policy ??
-      settings.symbol_role_shuffle_policy ??
-      "random_per_subject"
-  );
+  settings.role_assignment_policy = settings.symbol_role_shuffle_policy;
   settings.symbol_pool = [...roleAssignment.symbol_ids];
 
-  const maxLearningBlocks = Math.max(
-    1,
-    Number(conditionGeneration.max_learning_blocks ?? settings.max_learning_blocks ?? 6)
-  );
-  const learningConditions = (
-    conditionGeneration.learning_pair_order ?? (settings.learning_conditions as string[]) ?? LEARNING_PAIR_ORDER
-  ).map(String);
-  const transferConditions = (
-    conditionGeneration.transfer_pair_order ?? (settings.transfer_conditions as string[]) ?? TRANSFER_PAIR_ORDER
-  ).map(String);
-  const learningTrialsPerPair = Math.max(
-    1,
-    Number(conditionGeneration.learning_trials_per_pair ?? settings.learning_trials_per_pair ?? 20)
-  );
-  const transferTrialsPerPair = Math.max(
-    1,
-    Number(conditionGeneration.transfer_trials_per_pair ?? settings.transfer_trials_per_pair ?? 10)
-  );
-  const learningCriteria = {
-    ...DEFAULT_LEARNING_CRITERIA,
-    ...(settings.learning_criteria as Record<string, number> | undefined),
-    ...(conditionGeneration.learning_criteria ?? {})
-  };
-  const learningProbabilities = {
-    ...DEFAULT_LEARNING_PROBABILITIES,
-    ...(settings.learning_probabilities as Record<string, Record<string, number>> | undefined)
-  };
-  const leftRightBalancePolicy = String(
-    conditionGeneration.left_right_balance_policy ??
-      settings.left_right_balance_policy ??
-      "exact_within_block"
-  );
-  const readyDuration = Number(settings.ready_duration ?? 3.0);
+  const maxLearningBlocks = Number(settings.max_learning_blocks);
+  const learningConditions = settings.learning_conditions as string[];
+  const transferConditions = settings.transfer_conditions as string[];
+  const learningTrialsPerPair = Number(settings.learning_trials_per_pair);
+  const transferTrialsPerPair = Number(settings.transfer_trials_per_pair);
+  const learningCriteria = settings.learning_criteria as Record<string, number>;
+  const learningProbabilities = settings.learning_probabilities as Record<string, Record<string, number>>;
+  const leftRightBalancePolicy = String(settings.left_right_balance_policy);
+  const readyDuration = Number(settings.ready_duration);
+  const onsetTrigger = Number((settings.triggers as Record<string, number>).block_onset);
 
   const trials: CompiledTrial[] = [];
   trials.push(createInstructionTrial(stimBank, settings));
@@ -264,7 +214,8 @@ function buildTrials(
       createBlockReadyTrial({
         stimBank,
         phase: "learning",
-        phaseLabel: formatPhaseLabel("learning", blockNum),
+        phaseLabel: String(settings.learning_label).replace("{block_num}", String(blockNum)),
+        onsetTrigger, readyId: "learning_ready_" + blockNum,
         blockId,
         blockNum,
         when: blockWhen,
@@ -300,7 +251,7 @@ function buildTrials(
         learningCriteria,
         maxLearningBlocks
       });
-      trials.push(trial.build());
+      trials.push(trial.omitIfEmpty().build());
     }
   }
 
@@ -310,7 +261,8 @@ function buildTrials(
       createBlockReadyTrial({
         stimBank,
         phase: "transfer",
-        phaseLabel: formatPhaseLabel("transfer", 1),
+        phaseLabel: String(settings.transfer_label),
+        onsetTrigger, readyId: "transfer_ready_" + completedBlocks,
         blockId: "transfer_block",
         blockNum: 1,
         when: blockWhen,
@@ -345,7 +297,7 @@ function buildTrials(
         learningCriteria,
         maxLearningBlocks
       });
-      trials.push(trial.build());
+      trials.push(trial.omitIfEmpty().build());
     }
   }
 
@@ -357,40 +309,7 @@ export async function main(root: HTMLElement): Promise<unknown> {
   const parsed = await loadConfig();
   const settings = TaskSettings.from_dict(parsed.task_config) as TaskSettingsView;
   const settingsView = settings as TaskSettingsView;
-  const conditionGeneration = (parsed.raw.condition_generation ?? {}) as ConditionGenerationConfig;
-
   settingsView.triggers = parsed.trigger_config;
-  setManySettings(settingsView, {
-    learning_probabilities:
-      (settingsView.learning_probabilities as Record<string, Record<string, number>> | undefined) ??
-      DEFAULT_LEARNING_PROBABILITIES,
-    learning_criteria:
-      (settingsView.learning_criteria as Record<string, number> | undefined) ?? DEFAULT_LEARNING_CRITERIA,
-    learning_conditions: settingsView.learning_conditions ?? [...LEARNING_PAIR_ORDER],
-    transfer_conditions: settingsView.transfer_conditions ?? [...TRANSFER_PAIR_ORDER],
-    learning_trials_per_pair: Number(
-      conditionGeneration.learning_trials_per_pair ?? settingsView.learning_trials_per_pair ?? 20
-    ),
-    transfer_trials_per_pair: Number(
-      conditionGeneration.transfer_trials_per_pair ?? settingsView.transfer_trials_per_pair ?? 10
-    ),
-    max_learning_blocks: Number(conditionGeneration.max_learning_blocks ?? settingsView.max_learning_blocks ?? 6),
-    left_right_balance_policy: String(
-      conditionGeneration.left_right_balance_policy ??
-        settingsView.left_right_balance_policy ??
-        "exact_within_block"
-    ),
-    symbol_role_shuffle_policy: String(
-      conditionGeneration.symbol_role_shuffle_policy ??
-        settingsView.symbol_role_shuffle_policy ??
-        "random_per_subject"
-    ),
-    no_response_policy: String(
-      conditionGeneration.no_response_policy ??
-        settingsView.no_response_policy ??
-        "timeout_counts_as_incorrect_on_learning"
-    )
-  });
 
   const subInfo = new SubInfo(parsed.subform_config);
   const stimBank = new StimBank(parsed.stim_config);
@@ -407,14 +326,6 @@ export async function main(root: HTMLElement): Promise<unknown> {
     });
   }
 
-  const scoreTracker = new ScoreTracker(0);
-  const progress: LearningProgress = {
-    passed: false,
-    completedBlocks: 0,
-    totalChoiceTrials: 0,
-    lastSummary: null
-  };
-
   return mountTaskApp({
     root,
     task_id: TASK_ID,
@@ -423,7 +334,7 @@ export async function main(root: HTMLElement): Promise<unknown> {
     settings,
     subInfo,
     stimBank,
-    buildTrials: () => buildTrials(settingsView, stimBank, conditionGeneration, scoreTracker, progress)
+    buildTrials: () => buildTrials(settingsView, stimBank)
   });
 }
 

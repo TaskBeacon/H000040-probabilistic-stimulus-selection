@@ -25,10 +25,10 @@ Web companion task: `H000040-probabilistic-stimulus-selection`
 | Shell | PsychoPy desktop window | psyflow-web browser runtime | Platform-specific shell behavior is expected. |
 | Fullscreen | Desktop window control | Shared web runner / preview shell | The browser companion can remain windowed for review. |
 | Cursor | PsychoPy cursor behavior | Browser cursor policy | The shared runner owns cursor handling. |
-| Hardware triggers | Serial trigger driver | Trigger map kept as config metadata | The browser runtime does not emit serial triggers. |
-| Save path | `./outputs/human` | `./outputs/html` | Browser output is handled by the shared runner. |
+| Hardware triggers | Mock driver by default | Trigger map kept as config metadata | The browser runtime does not emit serial triggers. |
+| Save path | `./outputs/human` | Shared config value ignored by browser | Browser output is handled by the shared runner. |
 | Voice playback | Local MP3 asset is preserved but disabled in config | Browser speech synthesis stays disabled by config | Keeps the browser companion text-only unless intentionally reconfigured. |
-| Runtime backend | Python `random` in the local runtime | Browser-native seeded RNG | Determinism is preserved, but the implementation lives in TypeScript. |
+| Runtime backend | Python `random` in the local runtime | Shared PythonRandom | Determinism is preserved, but the implementation lives in TypeScript. |
 
 ## Keep In Task Repo
 

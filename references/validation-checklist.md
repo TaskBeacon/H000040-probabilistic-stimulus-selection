@@ -20,14 +20,14 @@ Use this checklist after the web port is created.
 - [ ] Learning blocks repeat until criterion is met or the six-block cap is reached
 - [ ] The transfer block uses the completed-learning-block count when selecting its seed
 - [ ] Missing responses are treated as learning timeouts and remain feedback-free in transfer
-- [ ] The goodbye screen uses the full-task summary only
+- [ ] The goodbye screen offers the exit key without revealing the hidden score
 - [ ] The instruction voice remains disabled when `voice_enabled: false`
 
 ## Data Checks
 
-- [ ] Reduced rows are one row per logical trial
+- [ ] Reduced rows are one row per presented choice trial. Test 210 rows on first-block success and 510 at the cap.
 - [ ] Reduced rows preserve the local top-level fields:
-  `trial_id`, `block_id`, `block_idx`, `block_num`, `block_kind`, `phase`, `phase_kind`, `condition`,
+  `subject_id`, `run_mode`, `presentation_index`, `trial_id`, `block_id`, `block_idx`, `block_num`, `block_kind`, `phase`, `phase_kind`, `condition`,
   `condition_id`, `pair_id`, `pair_roles`, `left_role`, `right_role`, `correct_role`,
   `left_symbol_id`, `right_symbol_id`, `pair_trial_idx`, `trial_idx`, `feedback_enabled`,
   `score_total_before`, `score_total`, `response_key`, `response_side`, `selected_role`,

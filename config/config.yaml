@@ -1,10 +1,10 @@
 subinfo_fields:
-  - name: subject_id
-    type: int
-    constraints:
-      min: 101
-      max: 999
-      digits: 3
+- name: subject_id
+  type: int
+  constraints:
+    min: 101
+    max: 999
+    digits: 3
 subinfo_mapping:
   subject_id: 被试编号（3位）
   Participant Information: 被试信息
@@ -13,8 +13,8 @@ subinfo_mapping:
   invalid_input: '{field} 输入无效'
 window:
   size:
-    - 1280
-    - 720
+  - 1280
+  - 720
   units: pix
   screen: 0
   bg_color: black
@@ -23,73 +23,75 @@ window:
   monitor_distance_cm: 60
 task:
   task_name: probabilistic_stimulus_selection
-  save_path: ./outputs/html
+  save_path: ./outputs/human
   language: Chinese
   voice_name: zh-CN-YunyangNeural
   voice_enabled: false
   seed_mode: same_across_sub
   overall_seed: 40040
   block_seed:
-    - 40040
-    - 40041
-    - 40042
-    - 40043
-    - 40044
-    - 40045
-    - 40046
-    - 40047
-    - 40048
-    - 40049
+  - 40040
+  - 40041
+  - 40042
+  - 40043
+  - 40044
+  - 40045
+  - 40046
+  - 40047
+  - 40048
+  - 40049
+  learning_label: 学习阶段（第{block_num}轮）
+  transfer_label: 转移测验（无反馈）
   phase_order:
-    - learning
-    - transfer
+  - learning
+  - transfer
   total_blocks: 7
   total_trials: 510
   trial_per_block: 73
   conditions:
-    - train_ab
-    - train_cd
-    - train_ef
-    - test_ab
-    - test_ac
-    - test_ad
-    - test_ae
-    - test_af
-    - test_bc
-    - test_bd
-    - test_be
-    - test_bf
-    - test_cd
-    - test_ce
-    - test_cf
-    - test_de
-    - test_df
-    - test_ef
+  - train_ab
+  - train_cd
+  - train_ef
+  - test_ab
+  - test_ac
+  - test_ad
+  - test_ae
+  - test_af
+  - test_bc
+  - test_bd
+  - test_be
+  - test_bf
+  - test_cd
+  - test_ce
+  - test_cf
+  - test_de
+  - test_df
+  - test_ef
   key_list:
-    - a
-    - l
-    - space
+  - a
+  - l
+  - space
   delta: 1
   learning_conditions:
-    - train_ab
-    - train_cd
-    - train_ef
+  - train_ab
+  - train_cd
+  - train_ef
   transfer_conditions:
-    - test_ab
-    - test_ac
-    - test_ad
-    - test_ae
-    - test_af
-    - test_bc
-    - test_bd
-    - test_be
-    - test_bf
-    - test_cd
-    - test_ce
-    - test_cf
-    - test_de
-    - test_df
-    - test_ef
+  - test_ab
+  - test_ac
+  - test_ad
+  - test_ae
+  - test_af
+  - test_bc
+  - test_bd
+  - test_be
+  - test_bf
+  - test_cd
+  - test_ce
+  - test_cf
+  - test_de
+  - test_df
+  - test_ef
   learning_trials_per_block: 60
   learning_trials_per_pair: 20
   transfer_trials_total: 150
@@ -148,7 +150,7 @@ stimuli:
     font: SimHei
     text: |-
       {phase_label}即将开始
-      按空格继续
+      请准备，稍后自动开始
     color: white
     height: 30
     wrapWidth: 980
@@ -222,12 +224,10 @@ triggers:
     block_onset: 10
     block_end: 11
     trial_onset: 20
-    response_onset: 30
     left_response: 31
     right_response: 32
     timeout: 33
     feedback_onset: 40
-    no_feedback_onset: 41
     iti_onset: 50
   driver:
     type: mock
@@ -236,34 +236,3 @@ triggers:
     post_delay_ms: 1
   policy:
     strict: false
-condition_generation:
-  learning_pair_order:
-    - train_ab
-    - train_cd
-    - train_ef
-  transfer_pair_order:
-    - test_ab
-    - test_ac
-    - test_ad
-    - test_ae
-    - test_af
-    - test_bc
-    - test_bd
-    - test_be
-    - test_bf
-    - test_cd
-    - test_ce
-    - test_cf
-    - test_de
-    - test_df
-    - test_ef
-  learning_trials_per_pair: 20
-  transfer_trials_per_pair: 10
-  learning_criteria:
-    train_ab: 0.65
-    train_cd: 0.60
-    train_ef: 0.50
-  max_learning_blocks: 6
-  left_right_balance_policy: exact_within_block
-  symbol_role_shuffle_policy: random_per_subject
-  no_response_policy: timeout_counts_as_incorrect_on_learning

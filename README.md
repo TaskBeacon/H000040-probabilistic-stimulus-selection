@@ -136,3 +136,15 @@ This browser companion preserves that structure while moving shell behavior into
 Open the task through the shared `psyflow-web` runner with:
 
 `?task=H000040-probabilistic-stimulus-selection`
+
+## Trial data and analysis
+
+Each participant completes one to six 60-trial learning blocks and a single 150-trial transfer test. The full session therefore has 210 to 510 choice rows. The block-ready page advances automatically. During learning a valid response ends the choice window, followed by probabilistic feedback. During transfer the choice leads directly to fixation.
+
+- Use `presentation_index` for the consecutive one-based order of presented trials. `trial_id` identifies the framework trial. The browser reserves IDs for possible branches, so gaps are expected. Exports exclude skipped trials and transition screens. `subject_id` and `run_mode` identify each row.
+- Learning `response_correct` means the higher-probability symbol was selected. The block criteria use this field, including timeouts as failures. The hidden score increases only with `feedback_win`, which can disagree with optimal choice. The last row of each learning block records attainment and pair accuracy.
+- For omissions `choice_timeout` is true, `choice_forced` is false, and role, latency and reward probability are empty. Learning omissions get negative feedback and zero points. Transfer has no feedback or correctness score and leaves the running score unchanged.
+- Transfer rows record `learning_passed` and `learning_blocks_completed`. Compute Choose A and Avoid B as the means of nonmissing `choose_a` and `avoid_b` on novel pairs. AB is excluded from both. The final transfer row contains both rates. Role choice rates divide selections by valid responses where that role was offered. Older versions used all transfer trials in that denominator.
+- Seed 40040 and the participant ID set the kana mapping. The block seed and zero-based block index determine pair order and orientation. The transfer block index equals the number of completed learning blocks. Both platforms record `role_assignment_seed`, `block_seed` and `trial_seed`. Older browser schedules used a different random generator and grouped trials by pair.
+
+Browser markers record block ready 10, choice onset 20, left/right 31/32, timeout 33, learning feedback 40 and fixation 50. There is no additional response-window or transfer-feedback phase. Serial output is outside the browser runtime.

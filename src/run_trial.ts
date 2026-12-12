@@ -1,4 +1,4 @@
-import { TrialBuilder, set_trial_context, type StimBank, type TaskSettings } from "psyflow-web";
+import { PythonRandom, TrialBuilder, set_trial_context, type StimBank, type TaskSettings } from "psyflow-web";
 
 import {
   correctRoleForPair,
@@ -63,16 +63,6 @@ type RunTrialOptions = {
   maxLearningBlocks: number;
 };
 
-function makeSeededRandom(seed: number): () => number {
-  let value = seed >>> 0;
-  return () => {
-    value = (value + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(value ^ (value >>> 15), 1 | value);
-    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 function getNumberSetting(settings: PSSTaskSettings, key: string, fallback: number): number {
   const value = Number(settings[key]);
   return Number.isFinite(value) ? value : fallback;
@@ -136,7 +126,7 @@ function resolveOutcome(
   const choiceTimeout = responseKey !== leftKey && responseKey !== rightKey;
   const responseSide = responseKey === leftKey ? "left" : responseKey === rightKey ? "right" : null;
   const selectedRole = responseSide === "left" ? leftRole : responseSide === "right" ? rightRole : null;
-  const choiceForced = choiceTimeout;
+  const choiceForced = false;
   const responseCorrect = blockKind === "learning" ? !choiceTimeout && selectedRole === correctRole : null;
   const choiceCorrect = responseCorrect;
   const correctScoreDelta = getNumberSetting(settings, "correct_score_delta", 1);
@@ -151,7 +141,7 @@ function resolveOutcome(
       rewardProbability = sampled[1];
     } else {
       feedbackWin = false;
-      rewardProbability = 0.0;
+      rewardProbability = null;
     }
   }
 
@@ -175,7 +165,7 @@ function resolveOutcome(
     chosen_role: selectedRole,
     choice_timeout: choiceTimeout,
     choice_forced: choiceForced,
-    choice_rt: responseRt,
+    choice_rt: choiceTimeout ? null : responseRt,
     response_correct: responseCorrect,
     choice_correct: choiceCorrect,
     feedback_win: feedbackWin,
@@ -229,8 +219,9 @@ export function runTrial(
     string,
     Record<string, number>
   >;
-  const trialSeed = Number(row.role_assignment_seed ?? 0) * 1009 + blockIdx * 97 + trialIdx * 53;
-  const trialRng = makeSeededRandom(trialSeed);
+  const trialSeed = Number(row.block_seed) * 1009 + blockIdx * 97 + trialIdx * 53;
+  const rewardDraw = new PythonRandom(trialSeed).random();
+  const trialRng = () => rewardDraw;
   const responseTriggerMap: Record<string, number> = {};
   const leftTrigger = getNumberTrigger(typedSettings, "left_response");
   const rightTrigger = getNumberTrigger(typedSettings, "right_response");
@@ -243,6 +234,12 @@ export function runTrial(
 
   setTrialStateMany(trial, {
     trial_id: trial.trial_id,
+    subject_id: typedSettings.subject_id,
+    run_mode: typedSettings.preview_mode === "demo" ? "demo" : "human",
+    role_assignment_seed: row.role_assignment_seed,
+    trial_seed: trialSeed,
+    block_seed: row.block_seed,
+    orientation: row.orientation,
     block_id: blockId,
     block_idx: blockIdx,
     block_num: blockNum,
@@ -296,12 +293,16 @@ export function runTrial(
   choice.captureResponse({
     keys: [leftKey, rightKey],
     duration: responseTimeout,
+    onset_trigger: getNumberTrigger(typedSettings, "trial_onset"),
     correct_keys: correctKey != null ? [correctKey] : undefined,
     terminate_on_response: true,
     response_trigger: responseTriggerMap,
     timeout_trigger: getNumberTrigger(typedSettings, "timeout")
   });
   choice.set_state({
+    response_trigger: (snapshot: TrialSnapshotLike) => responseTriggerMap[getOutcome(snapshot).response_key] ?? null,
+    timeout_trigger: (snapshot: TrialSnapshotLike) => getOutcome(snapshot).choice_timeout
+      ? getNumberTrigger(typedSettings, "timeout") : null,
     response_key: (snapshot: TrialSnapshotLike) => getOutcome(snapshot).response_key,
     response_side: (snapshot: TrialSnapshotLike) => getOutcome(snapshot).response_side,
     selected_role: (snapshot: TrialSnapshotLike) => getOutcome(snapshot).selected_role,
@@ -344,6 +345,7 @@ export function runTrial(
       };
     }
   });
+  choice.to_dict();
   set_trial_context(choice, {
     trial_id: trial.trial_id,
     phase: choicePhase,
@@ -421,9 +423,9 @@ export function runTrial(
         score_delta: null,
         score_total: null
       },
-      stim_id: "feedback_incorrect"
+      stim_id: (snapshot: TrialSnapshotLike) => getOutcome(snapshot).feedback_stim_id ?? "feedback_incorrect"
     });
-    feedback.show({ duration: feedbackDuration });
+    feedback.show({ duration: feedbackDuration, onset_trigger: getNumberTrigger(typedSettings, "feedback_onset") }).to_dict();
   } else {
     setTrialStateMany(trial, {
       feedback_win: null,
@@ -452,7 +454,7 @@ export function runTrial(
     },
     stim_id: "iti_fixation"
   });
-  iti.show({ duration: itiDuration });
+  iti.show({ duration: itiDuration, onset_trigger: getNumberTrigger(typedSettings, "iti_onset") }).to_dict();
   iti.set_state({
     task_factors: (snapshot: TrialSnapshotLike) => {
       const scoreBefore = options.scoreTracker.peek();
@@ -471,11 +473,23 @@ export function runTrial(
   });
 
   trial.finalize((snapshot: TrialSnapshotLike, runtime, helpers) => {
+    // The shared reducer runs finalizers before it omits empty alternative branches.
+    if (!snapshot.units[choicePhase]) return;
     const outcome = getOutcome(snapshot);
     const scoreBefore = options.scoreTracker.peek();
     const scoreDelta = learningPhase ? outcome.score_delta : 0;
     const scoreAfter = learningPhase ? options.scoreTracker.update(scoreDelta) : scoreBefore;
 
+    const novel = !learningPhase && !outcome.choice_timeout && !["test_ab", "test_cd", "test_ef"].includes(pairId);
+    const chooseA = novel && row.pair_roles.includes("A") ? outcome.selected_role === "A" : null;
+    const avoidB = novel && row.pair_roles.includes("B") ? outcome.selected_role !== "B" : null;
+    helpers.setTrialState("choose_a", chooseA);
+    helpers.setTrialState("avoid_b", avoidB);
+    helpers.setTrialState("choice_made", !outcome.choice_timeout);
+    if (!learningPhase) {
+      helpers.setTrialState("learning_passed", options.progress.passed);
+      helpers.setTrialState("learning_blocks_completed", options.progress.completedBlocks);
+    }
     helpers.setTrialState("response_key", outcome.response_key);
     helpers.setTrialState("response_side", outcome.response_side);
     helpers.setTrialState("selected_role", outcome.selected_role);
@@ -494,6 +508,7 @@ export function runTrial(
     helpers.setTrialState("score_total", scoreAfter);
 
     options.progress.totalChoiceTrials += 1;
+    helpers.setTrialState("presentation_index", options.progress.totalChoiceTrials);
 
     if (learningPhase && row.is_block_last_trial) {
       const previousRows = runtime
@@ -547,11 +562,15 @@ export function runTrial(
       const currentTrialRow = {
         pair_id: pairId,
         chosen_role: outcome.chosen_role,
+        choose_a: chooseA,
+        avoid_b: avoidB,
         selected_role: outcome.selected_role,
         choice_timeout: outcome.choice_timeout,
         response_rt: outcome.choice_rt
       };
       const summary = summarizeTransferBlock([...previousRows, currentTrialRow]);
+      helpers.setTrialState("transfer_choose_a_rate", summary.choose_a_rate);
+      helpers.setTrialState("transfer_avoid_b_rate", summary.avoid_b_rate);
       helpers.setTrialState("transfer_total_trials", summary.total_trials);
       helpers.setTrialState("transfer_timeouts", summary.timeouts);
       helpers.setTrialState("transfer_mean_rt", summary.mean_rt);

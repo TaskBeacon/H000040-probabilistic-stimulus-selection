@@ -1,3 +1,4 @@
+import { PythonRandom } from "psyflow-web";
 import type { TaskSettings } from "psyflow-web";
 
 export const ROLE_ORDER = ["A", "B", "C", "D", "E", "F"] as const;
@@ -87,6 +88,7 @@ export type PSSScheduleRow = {
   feedback_enabled: boolean;
   orientation: "canonical" | "swapped";
   role_assignment_seed: number;
+  block_seed: number;
   is_block_last_trial: boolean;
 };
 
@@ -106,7 +108,9 @@ export type TransferBlockSummary = {
   total_trials: number;
   timeouts: number;
   role_counts: Record<string, number>;
-  role_choice_rate: Record<string, number>;
+  role_choice_rate: Record<string, number | null>;
+  choose_a_rate: number | null;
+  avoid_b_rate: number | null;
   pair_choice_rate: Record<string, Record<string, number>>;
   mean_rt: number | null;
 };
@@ -117,25 +121,6 @@ export type LearningProgress = {
   totalChoiceTrials: number;
   lastSummary: LearningBlockSummary | null;
 };
-
-function makeSeededRandom(seed: number): () => number {
-  let value = seed >>> 0;
-  return () => {
-    value = (value + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(value ^ (value >>> 15), 1 | value);
-    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function shuffle<T>(items: T[], rng: () => number): T[] {
-  const out = [...items];
-  for (let index = out.length - 1; index > 0; index -= 1) {
-    const swapIndex = Math.floor(rng() * (index + 1));
-    [out[index], out[swapIndex]] = [out[swapIndex], out[index]];
-  }
-  return out;
-}
 
 function normalizeRole(value: unknown): Role {
   const token = String(value ?? "").trim().toUpperCase();
@@ -187,18 +172,14 @@ export function buildRoleAssignment(options: {
   policy?: string;
 }): RoleAssignment {
   const symbols = [...(options.symbolIds ?? DEFAULT_SYMBOL_IDS)].map(String);
-  if (symbols.length !== ROLE_ORDER.length) {
+  if (new Set(symbols).size !== ROLE_ORDER.length || symbols.length !== ROLE_ORDER.length) {
     throw new Error(`Expected ${ROLE_ORDER.length} symbol ids, got ${symbols.length}`);
   }
 
   const shuffled = [...symbols];
   const normalizedPolicy = String(options.policy ?? "").trim().toLowerCase();
   if (normalizedPolicy === "random_per_subject") {
-    const rng = makeSeededRandom(Number(options.seedBase) * 1009 + Number(options.subjectId) * 37);
-    for (let index = shuffled.length - 1; index > 0; index -= 1) {
-      const swapIndex = Math.floor(rng() * (index + 1));
-      [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
-    }
+    new PythonRandom(Number(options.seedBase) * 1009 + Number(options.subjectId) * 37).shuffle(shuffled);
   }
 
   const role_to_symbol_id = Object.fromEntries(
@@ -210,7 +191,7 @@ export function buildRoleAssignment(options: {
 
   return {
     subject_id: Number(options.subjectId),
-    seed: Number(options.seedBase),
+    seed: Number(options.seedBase) * 1009 + Number(options.subjectId) * 37,
     role_to_symbol_id,
     symbol_id_to_role,
     symbol_ids: symbols
@@ -241,7 +222,7 @@ function buildBlockTrials(options: {
   learningProbabilities?: Record<string, Record<string, number>> | null;
   leftRightBalancePolicy?: string;
 }): PSSScheduleRow[] {
-  const rng = makeSeededRandom(Number(options.blockSeed) * 7919 + Number(options.blockIdx) * 104729);
+  const rng = new PythonRandom(Number(options.blockSeed) * 7919 + Number(options.blockIdx) * 104729);
   const trials: PSSScheduleRow[] = [];
   const trialsPerPair = Math.max(0, Math.floor(Number(options.trialsPerPair ?? 0)));
   if (trialsPerPair <= 0) {
@@ -257,10 +238,19 @@ function buildBlockTrials(options: {
     }
 
     const half = Math.floor(trialsPerPair / 2);
-    const orientations = exactBalance
-      ? [...new Array(half).fill(false), ...new Array(half).fill(true)]
-      : [...new Array(Math.max(0, half)).fill(false), ...new Array(Math.max(0, trialsPerPair - half)).fill(true)];
-    const shuffledOrientations = shuffle(orientations, rng);
+    const orientations = [...new Array(half).fill(false), ...new Array(half).fill(true)];
+    if (trialsPerPair % 2) orientations.push(Boolean(rng.randBelow(2)));
+    const shuffledOrientations = rng.shuffle(orientations);
+    let correctRole: Role | null = null;
+    if (options.blockKind === "learning") {
+      const probabilities = (options.learningProbabilities ?? DEFAULT_LEARNING_PROBABILITIES)[pairId];
+      const left = probabilities?.[canonicalLeft];
+      const right = probabilities?.[canonicalRight];
+      if (![left, right].every(p => Number.isFinite(p) && p >= 0 && p <= 1) || left === right) {
+        throw new Error("Invalid learning probabilities for " + pairId);
+      }
+      correctRole = left > right ? canonicalLeft : canonicalRight;
+    }
 
     for (let pairTrialIdx = 0; pairTrialIdx < shuffledOrientations.length; pairTrialIdx += 1) {
       const swapped = Boolean(shuffledOrientations[pairTrialIdx]);
@@ -280,19 +270,20 @@ function buildBlockTrials(options: {
         pair_roles: [canonicalLeft, canonicalRight],
         left_role: leftRole,
         right_role: rightRole,
-        correct_role: options.blockKind === "learning" ? canonicalLeft : null,
+        correct_role: correctRole,
         left_symbol_id: options.roleAssignment.role_to_symbol_id[leftRole],
         right_symbol_id: options.roleAssignment.role_to_symbol_id[rightRole],
         feedback_enabled: options.blockKind === "learning",
         orientation: swapped ? "swapped" : "canonical",
-        role_assignment_seed: Number(options.blockSeed),
+        role_assignment_seed: options.roleAssignment.seed,
+        block_seed: Number(options.blockSeed),
         is_block_last_trial: false
       });
     }
   }
 
   const blockTrialCount = trials.length;
-  return trials.map((trial, trialIndex) => ({
+  return rng.shuffle(trials).map((trial, trialIndex) => ({
     ...trial,
     block_trial_count: blockTrialCount,
     trial_idx: trialIndex + 1,
@@ -350,19 +341,8 @@ export function sampleLearningOutcome(
   const pairKey = String(pairId ?? "");
   const roleKey = String(chosenRole ?? "").toUpperCase();
   const pairProbs = learningProbabilities?.[pairKey] ?? DEFAULT_LEARNING_PROBABILITIES[pairKey] ?? {};
-  const probability = Number(pairProbs[roleKey] ?? 0.5);
+  const probability = Number(pairProbs[roleKey]);
   return [rng() < probability, probability];
-}
-
-export function formatPhaseLabel(blockKind: string, blockNum?: number | null): string {
-  const kind = String(blockKind ?? "").trim().toLowerCase();
-  if (kind === "learning") {
-    return blockNum == null ? "学习阶段" : `学习阶段（第${Number(blockNum)}轮）`;
-  }
-  if (kind === "transfer") {
-    return "转移测验";
-  }
-  return String(blockKind ?? "");
 }
 
 export function evaluateLearningBlock(
@@ -387,7 +367,7 @@ export function evaluateLearningBlock(
     const accuracy = nRows > 0 ? nCorrect / nRows : 0;
     pair_accuracy[pairId] = accuracy;
     pair_counts[pairId] = { n: nRows, correct: nCorrect, threshold: Number(thresholds[pairId]) };
-    pair_passed[pairId] = accuracy >= Number(thresholds[pairId]);
+    pair_passed[pairId] = nRows > 0 && accuracy >= Number(thresholds[pairId]);
     total += nRows;
     correctTotal += nCorrect;
   }
@@ -411,6 +391,7 @@ export function evaluateLearningBlock(
 }
 
 export function summarizeTransferBlock(trials: Array<Record<string, unknown>>): TransferBlockSummary {
+  const offered: Record<string, number> = {};
   const roleCounts = Object.fromEntries(ROLE_ORDER.map((role) => [role, 0])) as Record<string, number>;
   const pairCounts: Record<string, Record<string, number>> = {};
   const rts: number[] = [];
@@ -420,6 +401,7 @@ export function summarizeTransferBlock(trials: Array<Record<string, unknown>>): 
     const chosenRole = String(row.chosen_role ?? row.selected_role ?? "").toUpperCase();
     if (ROLE_ORDER.includes(chosenRole as Role)) {
       roleCounts[chosenRole] += 1;
+      for (const role of parsePairRoles(row.pair_id)) offered[role] = (offered[role] ?? 0) + 1;
     }
 
     const pairId = String(row.pair_id ?? row.condition ?? "");
@@ -442,8 +424,8 @@ export function summarizeTransferBlock(trials: Array<Record<string, unknown>>): 
 
   const total = trials.length;
   const role_choice_rate = Object.fromEntries(
-    ROLE_ORDER.map((role) => [role, total > 0 ? roleCounts[role] / total : 0])
-  ) as Record<string, number>;
+    ROLE_ORDER.map((role) => [role, offered[role] ? roleCounts[role] / offered[role] : null])
+  ) as Record<string, number | null>;
 
   const pair_choice_rate = Object.fromEntries(
     Object.entries(pairCounts).map(([pairId, counts]) => {
@@ -457,7 +439,14 @@ export function summarizeTransferBlock(trials: Array<Record<string, unknown>>): 
     })
   ) as Record<string, Record<string, number>>;
 
+  const rate = (field: string) => {
+    const valid = trials.filter(row => typeof row[field] === "boolean");
+    return valid.length ? valid.filter(row => row[field]).length / valid.length : null;
+  };
+
   return {
+    choose_a_rate: rate("choose_a"),
+    avoid_b_rate: rate("avoid_b"),
     total_trials: total,
     timeouts,
     role_counts: roleCounts,
@@ -499,7 +488,6 @@ export default {
   coerceSubjectId,
   correctRoleForPair,
   evaluateLearningBlock,
-  formatPhaseLabel,
   isLearningPair,
   isTransferPair,
   parsePairRoles,
